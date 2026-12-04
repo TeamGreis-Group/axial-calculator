@@ -24,6 +24,7 @@ set(CORE_SOURCES
   src/vm.cpp
   src/json.cpp
   src/engine.cpp
+  src/linear_system.cpp
 )
 
 add_library(axial_mathcore STATIC ${CORE_SOURCES})
@@ -40,6 +41,7 @@ add_executable(axial_tests
   tests/test_rational.cpp
   tests/test_eval.cpp
   tests/test_errors.cpp
+  tests/test_linear_system.cpp
 )
 target_link_libraries(axial_tests PRIVATE axial_mathcore)
 target_include_directories(axial_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
