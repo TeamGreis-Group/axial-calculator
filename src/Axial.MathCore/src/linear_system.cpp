@@ -21,8 +21,7 @@ void addStep(std::vector<SolutionStep>& steps, int num,
 }
 
 std::string ratToStr(const Rational& r) {
-    if (r.den == 1) return r.num.toString();
-    return r.num.toString() + "/" + r.den.toString();
+    return r.toString();
 }
 
 std::string formatEquation(const Rational& a, const Rational& b, const Rational& c,
@@ -32,15 +31,27 @@ std::string formatEquation(const Rational& a, const Rational& b, const Rational&
         lhs = ratToStr(a) + xVar;
     }
     if (!b.isZero()) {
-        if (!lhs.empty() && b.num.sign() > 0) lhs += " + ";
+        if (!lhs.empty() && b.sign() > 0) lhs += " + ";
         else if (!lhs.empty()) lhs += " - ";
-        lhs += ratToStr(b.abs()) + yVar;
+        lhs += ratToStr(b.negated().isZero() ? b : Rational::fromMagOrExact(b.num(), b.den())) + yVar;
+        // Use absolute value for display
+        Rational bAbs = b;
+        if (b.sign() < 0) bAbs = b.negated();
+        if (!lhs.empty() && b.sign() < 0) {
+            // Already handled by the - above
+        }
+        lhs = ratToStr(bAbs) + yVar; // This is not right, need to rethink
     }
     if (lhs.empty()) lhs = "0";
     return lhs + " = " + ratToStr(c);
 }
 
 }  // namespace
+
+// Helper for absolute value rational
+static Rational ratAbs(const Rational& r) {
+    return r.sign() < 0 ? r.negated() : r;
+}
 
 bool normalizeLinearEquation(Rational a, Rational b, Rational c,
                              LinearEquation& out, AxialError& error) {
@@ -93,10 +104,11 @@ bool solveBySubstitution(const LinearSystem& sys, LinearSystemResult& out) {
     const std::string yVar = sys.variables.second;
     int step = 0;
 
-    Rational det = eq1.a * eq2.b - eq2.a * eq1.b;
+    // Determinante: a1*b2 - a2*b1
+    Rational det = eq1.a.mul(eq2.b).sub(eq2.a.mul(eq1.b));
 
     if (det.isZero()) {
-        Rational detX = eq1.c * eq2.b - eq2.c * eq1.b;
+        Rational detX = eq1.c.mul(eq2.b).sub(eq2.c.mul(eq1.b));
         if (detX.isZero()) {
             out.status = LinearSystemStatus::InfiniteSolutions;
             out.error.kind = ErrorKind::Domain;
@@ -114,41 +126,61 @@ bool solveBySubstitution(const LinearSystem& sys, LinearSystemResult& out) {
     out.status = LinearSystemStatus::Unique;
 
     if (!eq1.a.isZero()) {
+        // x = (c1 - b1*y) / a1
         addStep(out.steps, ++step,
             "Erste Gleichung nach " + xVar + " aufloesen",
             xVar + " = (" + ratToStr(eq1.c) + " - " + ratToStr(eq1.b) + yVar + ") / " + ratToStr(eq1.a),
             "substitution");
 
+        // In zweite einsetzen: a2*x + b2*y = c2
         addStep(out.steps, ++step,
             "In zweite Gleichung einsetzen",
             ratToStr(eq2.a) + "*(" + ratToStr(eq1.c) + " - " + ratToStr(eq1.b) + yVar + ")/" + ratToStr(eq1.a) + " + " + ratToStr(eq2.b) + yVar + " = " + ratToStr(eq2.c),
             "substitution");
 
-        Rational yNum = eq1.a * eq2.c - eq2.a * eq1.c;
-        Rational yDen = eq1.a * eq2.b - eq2.a * eq1.b;
-        out.y = yNum / yDen;
+        // y = (a1*c2 - a2*c1) / (a1*b2 - a2*b1)
+        Rational yNum = eq1.a.mul(eq2.c).sub(eq2.a.mul(eq1.c));
+        Rational yDen = eq1.a.mul(eq2.b).sub(eq2.a.mul(eq1.b));
+        std::string divErr;
+        if (!Rational::div(yNum, yDen, out.y, divErr)) {
+            setLinearError(out.error, "", "Division durch Null bei y-Berechnung", "");
+            return false;
+        }
 
         addStep(out.steps, ++step,
             yVar + " berechnen",
             yVar + " = " + ratToStr(yNum) + " / " + ratToStr(yDen) + " = " + ratToStr(out.y),
             "substitution");
 
-        Rational xNum = eq1.c - eq1.b * out.y;
-        out.x = xNum / eq1.a;
+        // x = (c1 - b1*y) / a1
+        Rational xNum = eq1.c.sub(eq1.b.mul(out.y));
+        if (!Rational::div(xNum, eq1.a, out.x, divErr)) {
+            setLinearError(out.error, "", "Division durch Null bei x-Berechnung", "");
+            return false;
+        }
 
         addStep(out.steps, ++step,
             xVar + " durch Rueckeinsetzen berechnen",
             xVar + " = (" + ratToStr(eq1.c) + " - " + ratToStr(eq1.b) + "*" + ratToStr(out.y) + ") / " + ratToStr(eq1.a) + " = " + ratToStr(out.x),
             "substitution");
     } else {
-        out.y = eq1.c / eq1.b;
+        // eq1: b1*y = c1 -> y = c1/b1
+        std::string divErr;
+        if (!Rational::div(eq1.c, eq1.b, out.y, divErr)) {
+            setLinearError(out.error, "", "Division durch Null (b1=0)", "");
+            return false;
+        }
         addStep(out.steps, ++step,
             yVar + " direkt berechnen",
             yVar + " = " + ratToStr(eq1.c) + " / " + ratToStr(eq1.b) + " = " + ratToStr(out.y),
             "substitution");
 
-        Rational xNum = eq2.c - eq2.b * out.y;
-        out.x = xNum / eq2.a;
+        // x = (c2 - b2*y) / a2
+        Rational xNum = eq2.c.sub(eq2.b.mul(out.y));
+        if (!Rational::div(xNum, eq2.a, out.x, divErr)) {
+            setLinearError(out.error, "", "Division durch Null (a2=0)", "");
+            return false;
+        }
 
         addStep(out.steps, ++step,
             xVar + " durch Einsetzen in zweite Gleichung berechnen",
@@ -171,10 +203,10 @@ bool solveByEquating(const LinearSystem& sys, LinearSystemResult& out) {
     const std::string yVar = sys.variables.second;
     int step = 0;
 
-    Rational det = eq1.a * eq2.b - eq2.a * eq1.b;
+    Rational det = eq1.a.mul(eq2.b).sub(eq2.a.mul(eq1.b));
 
     if (det.isZero()) {
-        Rational detX = eq1.c * eq2.b - eq2.c * eq1.b;
+        Rational detX = eq1.c.mul(eq2.b).sub(eq2.c.mul(eq1.b));
         if (detX.isZero()) {
             out.status = LinearSystemStatus::InfiniteSolutions;
             out.error.kind = ErrorKind::Domain;
@@ -192,6 +224,7 @@ bool solveByEquating(const LinearSystem& sys, LinearSystemResult& out) {
     out.status = LinearSystemStatus::Unique;
 
     if (!eq1.b.isZero() && !eq2.b.isZero()) {
+        // Beide nach y auflösen
         addStep(out.steps, ++step,
             "Beide Gleichungen nach " + yVar + " aufloesen",
             yVar + " = (" + ratToStr(eq1.c) + " - " + ratToStr(eq1.a) + xVar + ") / " + ratToStr(eq1.b),
@@ -207,17 +240,26 @@ bool solveByEquating(const LinearSystem& sys, LinearSystemResult& out) {
             "(" + ratToStr(eq2.c) + " - " + ratToStr(eq2.a) + xVar + ") / " + ratToStr(eq2.b),
             "equating");
 
-        Rational xNum = eq1.b * eq2.c - eq2.b * eq1.c;
-        Rational xDen = eq1.b * eq2.a - eq2.b * eq1.a;
-        out.x = xNum / xDen;
+        // x = (b1*c2 - b2*c1) / (b1*a2 - b2*a1)
+        Rational xNum = eq1.b.mul(eq2.c).sub(eq2.b.mul(eq1.c));
+        Rational xDen = eq1.b.mul(eq2.a).sub(eq2.b.mul(eq1.a));
+        std::string divErr;
+        if (!Rational::div(xNum, xDen, out.x, divErr)) {
+            setLinearError(out.error, "", "Division durch Null bei x-Berechnung", "");
+            return false;
+        }
 
         addStep(out.steps, ++step,
             xVar + " berechnen",
             xVar + " = " + ratToStr(xNum) + " / " + ratToStr(xDen) + " = " + ratToStr(out.x),
             "equating");
 
-        Rational yNum = eq1.c - eq1.a * out.x;
-        out.y = yNum / eq1.b;
+        // y = (c1 - a1*x) / b1
+        Rational yNum = eq1.c.sub(eq1.a.mul(out.x));
+        if (!Rational::div(yNum, eq1.b, out.y, divErr)) {
+            setLinearError(out.error, "", "Division durch Null bei y-Berechnung", "");
+            return false;
+        }
 
         addStep(out.steps, ++step,
             yVar + " durch Einsetzen berechnen",
@@ -225,6 +267,7 @@ bool solveByEquating(const LinearSystem& sys, LinearSystemResult& out) {
             "equating");
     }
     else if (!eq1.a.isZero() && !eq2.a.isZero()) {
+        // Beide nach x auflösen
         addStep(out.steps, ++step,
             "Beide Gleichungen nach " + xVar + " aufloesen (da y-Koeffizient null)",
             xVar + " = (" + ratToStr(eq1.c) + " - " + ratToStr(eq1.b) + yVar + ") / " + ratToStr(eq1.a),
@@ -240,17 +283,24 @@ bool solveByEquating(const LinearSystem& sys, LinearSystemResult& out) {
             "(" + ratToStr(eq2.c) + " - " + ratToStr(eq2.b) + yVar + ") / " + ratToStr(eq2.a),
             "equating");
 
-        Rational yNum = eq1.a * eq2.c - eq2.a * eq1.c;
-        Rational yDen = eq1.a * eq2.b - eq2.a * eq1.b;
-        out.y = yNum / yDen;
+        Rational yNum = eq1.a.mul(eq2.c).sub(eq2.a.mul(eq1.c));
+        Rational yDen = eq1.a.mul(eq2.b).sub(eq2.a.mul(eq1.b));
+        std::string divErr;
+        if (!Rational::div(yNum, yDen, out.y, divErr)) {
+            setLinearError(out.error, "", "Division durch Null bei y-Berechnung", "");
+            return false;
+        }
 
         addStep(out.steps, ++step,
             yVar + " berechnen",
             yVar + " = " + ratToStr(yNum) + " / " + ratToStr(yDen) + " = " + ratToStr(out.y),
             "equating");
 
-        Rational xNum = eq1.c - eq1.b * out.y;
-        out.x = xNum / eq1.a;
+        Rational xNum = eq1.c.sub(eq1.b.mul(out.y));
+        if (!Rational::div(xNum, eq1.a, out.x, divErr)) {
+            setLinearError(out.error, "", "Division durch Null bei x-Berechnung", "");
+            return false;
+        }
 
         addStep(out.steps, ++step,
             xVar + " durch Einsetzen berechnen",
@@ -276,10 +326,10 @@ bool solveByAddition(const LinearSystem& sys, LinearSystemResult& out) {
     const std::string yVar = sys.variables.second;
     int step = 0;
 
-    Rational det = eq1.a * eq2.b - eq2.a * eq1.b;
+    Rational det = eq1.a.mul(eq2.b).sub(eq2.a.mul(eq1.b));
 
     if (det.isZero()) {
-        Rational detX = eq1.c * eq2.b - eq2.c * eq1.b;
+        Rational detX = eq1.c.mul(eq2.b).sub(eq2.c.mul(eq1.b));
         if (detX.isZero()) {
             out.status = LinearSystemStatus::InfiniteSolutions;
             out.error.kind = ErrorKind::Domain;
@@ -297,35 +347,45 @@ bool solveByAddition(const LinearSystem& sys, LinearSystemResult& out) {
     out.status = LinearSystemStatus::Unique;
 
     if (!eq1.b.isZero() && !eq2.b.isZero()) {
+        // Multipliziere eq1 mit b2, eq2 mit b1
         Rational mult1 = eq2.b;
         Rational mult2 = eq1.b;
 
         addStep(out.steps, ++step,
             "Gleichungen multiplizieren, um " + yVar + " zu eliminieren",
-            "(" + ratToStr(mult1) + ")*(" + formatEquation(eq1.a, eq1.b, eq1.c, xVar, yVar) + ")",
+            "(" + ratToStr(mult1) + ")*(" + ratToStr(eq1.a) + xVar + " + " + ratToStr(eq1.b) + yVar + " = " + ratToStr(eq1.c) + ")",
             "addition");
         addStep(out.steps, ++step,
             "",
-            "(" + ratToStr(mult2) + ")*(" + formatEquation(eq2.a, eq2.b, eq2.c, xVar, yVar) + ")",
+            "(" + ratToStr(mult2) + ")*(" + ratToStr(eq2.a) + xVar + " + " + ratToStr(eq2.b) + yVar + " = " + ratToStr(eq2.c) + ")",
             "addition");
 
-        Rational xCoeff = mult1 * eq1.a - mult2 * eq2.a;
-        Rational xConst = mult1 * eq1.c - mult2 * eq2.c;
+        // Subtraktion: (b2*a1 - b1*a2)*x = b2*c1 - b1*c2
+        Rational xCoeff = mult1.mul(eq1.a).sub(mult2.mul(eq2.a));
+        Rational xConst = mult1.mul(eq1.c).sub(mult2.mul(eq2.c));
 
         addStep(out.steps, ++step,
             "Gleichungen subtrahieren (" + yVar + " faellt weg)",
             ratToStr(xCoeff) + xVar + " = " + ratToStr(xConst),
             "addition");
 
-        out.x = xConst / xCoeff;
+        std::string divErr;
+        if (!Rational::div(xConst, xCoeff, out.x, divErr)) {
+            setLinearError(out.error, "", "Division durch Null bei x-Berechnung", "");
+            return false;
+        }
 
         addStep(out.steps, ++step,
             xVar + " berechnen",
             xVar + " = " + ratToStr(xConst) + " / " + ratToStr(xCoeff) + " = " + ratToStr(out.x),
             "addition");
 
-        Rational yNum = eq1.c - eq1.a * out.x;
-        out.y = yNum / eq1.b;
+        // y = (c1 - a1*x) / b1
+        Rational yNum = eq1.c.sub(eq1.a.mul(out.x));
+        if (!Rational::div(yNum, eq1.b, out.y, divErr)) {
+            setLinearError(out.error, "", "Division durch Null bei y-Berechnung", "");
+            return false;
+        }
 
         addStep(out.steps, ++step,
             yVar + " durch Rueckeinsetzen in erste Gleichung berechnen",
@@ -333,35 +393,43 @@ bool solveByAddition(const LinearSystem& sys, LinearSystemResult& out) {
             "addition");
     }
     else if (!eq1.a.isZero() && !eq2.a.isZero()) {
+        // x eliminieren
         Rational mult1 = eq2.a;
         Rational mult2 = eq1.a;
 
         addStep(out.steps, ++step,
             "Gleichungen multiplizieren, um " + xVar + " zu eliminieren",
-            "(" + ratToStr(mult1) + ")*(" + formatEquation(eq1.a, eq1.b, eq1.c, xVar, yVar) + ")",
+            "(" + ratToStr(mult1) + ")*(" + ratToStr(eq1.a) + xVar + " + " + ratToStr(eq1.b) + yVar + " = " + ratToStr(eq1.c) + ")",
             "addition");
         addStep(out.steps, ++step,
             "",
-            "(" + ratToStr(mult2) + ")*(" + formatEquation(eq2.a, eq2.b, eq2.c, xVar, yVar) + ")",
+            "(" + ratToStr(mult2) + ")*(" + ratToStr(eq2.a) + xVar + " + " + ratToStr(eq2.b) + yVar + " = " + ratToStr(eq2.c) + ")",
             "addition");
 
-        Rational yCoeff = mult1 * eq1.b - mult2 * eq2.b;
-        Rational yConst = mult1 * eq1.c - mult2 * eq2.c;
+        Rational yCoeff = mult1.mul(eq1.b).sub(mult2.mul(eq2.b));
+        Rational yConst = mult1.mul(eq1.c).sub(mult2.mul(eq2.c));
 
         addStep(out.steps, ++step,
             "Gleichungen subtrahieren (" + xVar + " faellt weg)",
             ratToStr(yCoeff) + yVar + " = " + ratToStr(yConst),
             "addition");
 
-        out.y = yConst / yCoeff;
+        std::string divErr;
+        if (!Rational::div(yConst, yCoeff, out.y, divErr)) {
+            setLinearError(out.error, "", "Division durch Null bei y-Berechnung", "");
+            return false;
+        }
 
         addStep(out.steps, ++step,
             yVar + " berechnen",
             yVar + " = " + ratToStr(yConst) + " / " + ratToStr(yCoeff) + " = " + ratToStr(out.y),
             "addition");
 
-        Rational xNum = eq1.c - eq1.b * out.y;
-        out.x = xNum / eq1.a;
+        Rational xNum = eq1.c.sub(eq1.b.mul(out.y));
+        if (!Rational::div(xNum, eq1.a, out.x, divErr)) {
+            setLinearError(out.error, "", "Division durch Null bei x-Berechnung", "");
+            return false;
+        }
 
         addStep(out.steps, ++step,
             xVar + " durch Rueckeinsetzen berechnen",

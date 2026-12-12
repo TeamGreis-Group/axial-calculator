@@ -10,6 +10,7 @@
 #include "axial/value.hpp"
 #include "axial/vm.hpp"
 #include "axial/linear_system.hpp"
+#include "axial/polynomial.hpp"
 
 namespace axial {
 
@@ -52,6 +53,20 @@ struct LinearSystemOutput {
     const char* stepsJson;        // JSON array of steps
 };
 
+// Polynomial operations via C ABI
+struct PolynomialInput {
+    const char* coeffsJson;       // JSON array: ["1", "2", "3"] for 1 + 2x + 3x^2
+    const char* var;              // optional variable name, default "x"
+};
+
+struct PolynomialRootsOutput {
+    bool ok;
+    const char* rootsJson;        // JSON array of root objects
+    const char* errorKind;
+    const char* errorMessage;
+    const char* errorHint;
+};
+
 }  // namespace axial
 
 // ---------------------------------------------------------------- C ABI
@@ -86,6 +101,17 @@ AXIAL_API char* axial_solve_equating(const char* eq1, const char* eq2,
                                      const char* xVar, const char* yVar);
 AXIAL_API char* axial_solve_addition(const char* eq1, const char* eq2,
                                      const char* xVar, const char* yVar);
+
+// Polynomial operations
+// coeffsJson: JSON array of coefficients as strings ["c0", "c1", "c2", ...]
+// Returns JSON with roots (exact rational where possible, else approximate)
+AXIAL_API char* axial_poly_roots(const char* coeffsJson, const char* var);
+// Derivative
+AXIAL_API char* axial_poly_derivative(const char* coeffsJson, const char* var);
+// Integral (antiderivative with constant=0)
+AXIAL_API char* axial_poly_integral(const char* coeffsJson, const char* var);
+// Factorization (square-free)
+AXIAL_API char* axial_poly_factor_squarefree(const char* coeffsJson, const char* var);
 
 #ifdef __cplusplus
 }

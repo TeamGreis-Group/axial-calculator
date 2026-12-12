@@ -1,20 +1,22 @@
 // Axial Math Core — runtime value model for the evaluation VM
-// Rational (exact) | Real (double) | Complex (double pair)
+// Rational (exact) | Real (double) | Complex (double pair) | Polynomial (exact rational coeffs)
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "axial/rational.hpp"
 
 namespace axial {
 
-enum class ValueKind { Rational, Integer, Real, Complex };
+enum class ValueKind { Rational, Integer, Real, Complex, Polynomial };
 
 struct Value {
     ValueKind kind = ValueKind::Real;
     Rational q;                 // valid when kind == Rational
     double re = 0.0;            // valid when Real / Complex
     double im = 0.0;           // imaginary part when Complex
+    std::vector<Rational> poly; // valid when kind == Polynomial: coeffs [c0, c1, ...] for c0 + c1*x + ...
 
     static Value rational(Rational v) {
         Value r;
@@ -39,6 +41,12 @@ struct Value {
         Value r;
         r.kind = ValueKind::Integer;
         r.re = v;
+        return r;
+    }
+    static Value polynomial(const std::vector<Rational>& coeffs) {
+        Value r;
+        r.kind = ValueKind::Polynomial;
+        r.poly = coeffs;
         return r;
     }
 

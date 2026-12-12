@@ -104,17 +104,138 @@
                 </StackPanel>
             </Border>
 
-            <!-- POLYNOME (Platzhalter für spätere Erweiterung) -->
+            <!-- POLYNOME & NULLSTELLEN -->
             <Border CornerRadius="12" Padding="16">
                 <Border.Background>
                     <AcrylicBrush TintColor="#171A20" TintOpacity="0.55" FallbackColor="#171A20" />
                 </Border.Background>
                 <StackPanel Spacing="12">
-                    <TextBlock Text="Polynome &amp; Funktionen" FontSize="18" FontWeight="SemiBold"
+                    <TextBlock Text="Polynome &amp; Nullstellen" FontSize="18" FontWeight="SemiBold"
                                Foreground="{StaticResource AxialOnSurfaceBrush}" />
-                    <TextBlock Text="Nullstellen, Faktorisierung, Kurvendiskussion — kommt in nächster Iteration"
-                               FontSize="13" Opacity="0.6"
-                               Foreground="{StaticResource AxialOnSurfaceVariantBrush}" TextWrapping="Wrap" />
+
+                    <TextBlock Text="Koeffizienten als exakte Brüche (c₀ + c₁·x + c₂·x² + …)"
+                               FontSize="12" Opacity="0.6"
+                               Foreground="{StaticResource AxialOnSurfaceVariantBrush}" />
+
+                    <!-- Coefficient Input -->
+                    <StackPanel x:Name="PolyCoeffPanel" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                        <TextBlock Text="Grad:" VerticalAlignment="Center"
+                                   Foreground="{StaticResource AxialOnSurfaceBrush}" Margin="0,0,8,0"/>
+                        <ComboBox x:Name="PolyDegree" Width="80" SelectionChanged="OnPolyDegreeChanged"
+                                  SelectedIndex="2">
+                            <ComboBoxItem Content="1 (Linear)" Tag="1"/>
+                            <ComboBoxItem Content="2 (Quadratisch)" Tag="2"/>
+                            <ComboBoxItem Content="3 (Kubisch)" Tag="3"/>
+                            <ComboBoxItem Content="4 (4. Grad)" Tag="4"/>
+                            <ComboBoxItem Content="5 (5. Grad)" Tag="5"/>
+                        </ComboBox>
+                    </StackPanel>
+
+                    <!-- Dynamic coefficient inputs -->
+                    <ItemsControl x:Name="PolyCoeffItems" Margin="0,8,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,4,0,0">
+                                    <TextBlock Text="{Binding Label}" VerticalAlignment="Center"
+                                               Foreground="{StaticResource AxialOnSurfaceBrush}"
+                                               Width="50" TextAlignment="Right" Margin="0,0,8,0"/>
+                                    <TextBox Text="{Binding Value, Mode=TwoWay}" FontSize="14"
+                                             Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}"
+                                             Foreground="{StaticResource AxialOnSurfaceBrush}"
+                                             BorderThickness="1" BorderBrush="{StaticResource AxialOnSurfaceVariantBrush}"
+                                             CornerRadius="4" Padding="8,4" />
+                                    <TextBlock Text="{Binding VarPart}" VerticalAlignment="Center"
+                                               Foreground="{StaticResource AxialOnSurfaceVariantBrush}"
+                                               Margin="8,0,0,0" FontSize="13"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- Polynomial Operations -->
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+                        <Button x:Name="BtnPolyRoots" Content="Nullstellen" Style="{StaticResource AxialKeyAccentStyle}"
+                                MinWidth="140" Click="OnPolyRoots" ToolTipService.ToolTip="Alle Nullstellen (exakt + numerisch)" />
+                        <Button x:Name="BtnPolyDerivative" Content="Ableitung" Style="{StaticResource AxialKeyButtonStyle}"
+                                MinWidth="140" Click="OnPolyDerivative" ToolTipService.ToolTip="Ableitung berechnen" />
+                        <Button x:Name="BtnPolyIntegral" Content="Stammfunktion" Style="{StaticResource AxialKeyButtonStyle}"
+                                MinWidth="140" Click="OnPolyIntegral" ToolTipService.ToolTip="Stammfunktion (C=0)" />
+                        <Button x:Name="BtnPolyFactor" Content="Faktorisierung" Style="{StaticResource AxialKeyButtonStyle}"
+                                MinWidth="140" Click="OnPolyFactor" ToolTipService.ToolTip="Quadratfreie Faktorisierung" />
+                    </StackPanel>
+
+                    <!-- Result: Roots -->
+                    <Border x:Name="PolyRootsBorder" CornerRadius="8" Padding="12" Margin="0,12,0,0" Visibility="Collapsed">
+                        <Border.Background>
+                            <AcrylicBrush TintColor="#0D1015" TintOpacity="0.6" FallbackColor="#0D1015" />
+                        </Border.Background>
+                        <StackPanel x:Name="PolyRootsPanel" Spacing="8">
+                            <TextBlock Text="Nullstellen" FontSize="14" FontWeight="SemiBold"
+                                       Foreground="{StaticResource AxialAccentSecondaryBrush}" />
+                            <ItemsControl x:Name="PolyRootsList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border CornerRadius="6" Padding="10,6" Margin="0,4"
+                                                Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}">
+                                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                                <TextBlock Text="{Binding ExactDisplay}" FontSize="13" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource AxialAccentSecondaryBrush}"
+                                                           FontFamily="Consolas" MinWidth="120"/>
+                                                <TextBlock Text="{Binding ApproxDisplay}" FontSize="13"
+                                                           Foreground="{StaticResource AxialOnSurfaceBrush}"/>
+                                                <TextBlock Text="{Binding MultiplicityDisplay}" FontSize="12" Opacity="0.7"
+                                                           Foreground="{StaticResource AxialOnSurfaceVariantBrush}"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Result: Expression (Derivative/Integral) -->
+                    <Border x:Name="PolyExprBorder" CornerRadius="8" Padding="12" Margin="0,12,0,0" Visibility="Collapsed">
+                        <Border.Background>
+                            <AcrylicBrush TintColor="#0D1015" TintOpacity="0.6" FallbackColor="#0D1015" />
+                        </Border.Background>
+                        <StackPanel x:Name="PolyExprPanel" Spacing="8">
+                            <TextBlock x:Name="PolyExprTitle" Text="Ergebnis" FontSize="14" FontWeight="SemiBold"
+                                       Foreground="{StaticResource AxialAccentSecondaryBrush}" />
+                            <TextBlock x:Name="PolyExprResult" FontSize="16" FontFamily="Consolas"
+                                       Foreground="{StaticResource AxialOnSurfaceBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Result: Factors -->
+                    <Border x:Name="PolyFactorBorder" CornerRadius="8" Padding="12" Margin="0,12,0,0" Visibility="Collapsed">
+                        <Border.Background>
+                            <AcrylicBrush TintColor="#0D1015" TintOpacity="0.6" FallbackColor="#0D1015" />
+                        </Border.Background>
+                        <StackPanel x:Name="PolyFactorPanel" Spacing="8">
+                            <TextBlock Text="Quadratfreie Faktorisierung" FontSize="14" FontWeight="SemiBold"
+                                       Foreground="{StaticResource AxialAccentSecondaryBrush}" />
+                            <ItemsControl x:Name="PolyFactorList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border CornerRadius="6" Padding="10,6" Margin="0,4"
+                                                Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}">
+                                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                                <TextBlock Text="{Binding Expr}" FontSize="13"
+                                                           Foreground="{StaticResource AxialOnSurfaceBrush}"
+                                                           FontFamily="Consolas"/>
+                                                <TextBlock Text="{Binding MultiplicityDisplay}" FontSize="12" Opacity="0.7"
+                                                           Foreground="{StaticResource AxialOnSurfaceVariantBrush}"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Error -->
+                    <TextBlock x:Name="PolyErrorText" FontSize="12" Foreground="#FF6B6B" TextWrapping="Wrap"
+                               Visibility="Collapsed" Margin="0,8,0,0" />
                 </StackPanel>
             </Border>
 

@@ -43,8 +43,36 @@ public sealed class SolutionStep
     public string Method { get; init; } = "";   // "substitution" | "equating" | "addition"
 }
 
-public enum AxialAngleMode { Deg, Rad, Gon }
+/// <summary>Polynomial root information.</summary>
+public sealed class PolynomialRoot
+{
+    public string Exact { get; init; } = "";           // Exact rational string
+    public double ApproxReal { get; init; }            // Approximate real part
+    public double ApproxImag { get; init; }            // Approximate imaginary part
+    public bool IsExactRational { get; init; }         // True if exact rational root
+    public int Multiplicity { get; init; } = 1;        // Root multiplicity
+}
 
+/// <summary>Polynomial factorization result.</summary>
+public sealed class PolynomialFactor
+{
+    public string Expr { get; init; } = "";            // Factor expression
+    public int Multiplicity { get; init; } = 1;        // Multiplicity
+}
+
+/// <summary>Polynomial operation result.</summary>
+public sealed class PolynomialResult
+{
+    public bool Ok { get; init; }
+    public List<PolynomialRoot> Roots { get; init; } = new();
+    public string? Expr { get; init; }                 // For derivative/integral
+    public List<PolynomialFactor> Factors { get; init; } = new();
+    public string? ErrorKind { get; init; }
+    public string? ErrorMessage { get; init; }
+    public string? ErrorHint { get; init; }
+}
+
+public enum AxialAngleMode { Deg, Rad, Gon }
 public enum LinearSolveMethod { Auto, Substitution, Equating, Addition }
 
 public static class AxialNative
@@ -76,6 +104,23 @@ public static class AxialNative
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
     private static extern IntPtr axial_solve_addition(
         IntPtr eq1, IntPtr eq2, IntPtr xVar, IntPtr yVar);
+
+    // Polynomial operations
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    private static extern IntPtr axial_poly_roots(
+        IntPtr coeffsJson, IntPtr var);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    private static extern IntPtr axial_poly_derivative(
+        IntPtr coeffsJson, IntPtr var);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    private static extern IntPtr axial_poly_integral(
+        IntPtr coeffsJson, IntPtr var);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    private static extern IntPtr axial_poly_factor_squarefree(
+        IntPtr coeffsJson, IntPtr var);
 
     /// <summary>Core version string, e.g. "0.1.0".</summary>
     public static string Version()
@@ -118,11 +163,6 @@ public static class AxialNative
     }
 
     /// <summary>Solves a 2x2 linear system with the specified method.</summary>
-    /// <param name="eq1">Coefficients "a1,b1,c1" for a1*x + b1*y = c1</param>
-    /// <param name="eq2">Coefficients "a2,b2,c2" for a2*x + b2*y = c2</param>
-    /// <param name="method">Auto, Substitution (Einsetzungsverfahren), Equating (Gleichsetzungsverfahren), Addition (Additionsverfahren)</param>
-    /// <param name="xVar">Variable name for x (default "x")</param>
-    /// <param name="yVar">Variable name for y (default "y")</param>
     public static LinearSystemResult SolveLinearSystem(string eq1, string eq2,
                                                         LinearSolveMethod method = LinearSolveMethod.Auto,
                                                         string xVar = "x", string yVar = "y")
@@ -189,11 +229,82 @@ public static class AxialNative
         }
     }
 
+    // ============================================================
+    // POLYNOMIAL OPERATIONS
+    // ============================================================
+
+    /// <summary>
+    /// Berechnet alle Nullstellen eines Polynoms mit rationalen Koeffizienten.
+    /// Koeffizienten als JSON-Array: ["c0", "c1", "c2", ...] für c0 + c1*x + c2*x^2 + ...
+    /// </summary>
+    public static PolynomialResult GetRoots(List<string> coeffs, string var = "x")
+    {
+        string json = "[" + string.Join(",", coeffs.Select(c => "\"" + c + "\"")) + "]";
+        return PolyCall(json, var, axial_poly_roots, ParsePolyRoots);
+    }
+
+    /// <summary>Berechnet die Ableitung eines Polynoms.</summary>
+    public static PolynomialResult GetDerivative(List<string> coeffs, string var = "x")
+    {
+        string json = "[" + string.Join(",", coeffs.Select(c => "\"" + c + "\"")) + "]";
+        return PolyCall(json, var, axial_poly_derivative, ParsePolyExpr);
+    }
+
+    /// <summary>Berechnet das unbestimmte Integral (Stammfunktion mit C=0).</summary>
+    public static PolynomialResult GetIntegral(List<string> coeffs, string var = "x")
+    {
+        string json = "[" + string.Join(",", coeffs.Select(c => "\"" + c + "\"")) + "]";
+        return PolyCall(json, var, axial_poly_integral, ParsePolyExpr);
+    }
+
+    /// <summary>Quadratfreie Faktorisierung (Square-free factorization).</summary>
+    public static PolynomialResult GetSquareFreeFactorization(List<string> coeffs, string var = "x")
+    {
+        string json = "[" + string.Join(",", coeffs.Select(c => "\"" + c + "\"")) + "]";
+        return PolyCall(json, var, axial_poly_factor_squarefree, ParsePolyFactors);
+    }
+
+    private delegate IntPtr PolyFunc(IntPtr coeffsJson, IntPtr var);
+
+    private static PolynomialResult PolyCall(string coeffsJson, string var,
+                                             PolyFunc func,
+                                             Func<string, PolynomialResult> parser)
+    {
+        IntPtr pJson = Marshal.StringToCoTaskMemUTF8(coeffsJson);
+        IntPtr pVar = Marshal.StringToCoTaskMemUTF8(var);
+        IntPtr res = IntPtr.Zero;
+        try
+        {
+            res = func(pJson, pVar);
+            if (res == IntPtr.Zero)
+                return PolyFail("Internal", "Kern antwortete nicht", "");
+            string json = Marshal.PtrToStringUTF8(res) ?? "";
+            return parser(json);
+        }
+        catch (DllNotFoundException)
+        {
+            return PolyFail("Internal", "Mathe-Kern (axial_mathcore_dll.dll) nicht gefunden", "");
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return PolyFail("Internal", "Mathe-Kern-ABI passt nicht zur DLL (Polynom-Funktionen fehlen)", "");
+        }
+        finally
+        {
+            if (res != IntPtr.Zero) axial_free(res);
+            Marshal.FreeCoTaskMem(pJson);
+            Marshal.FreeCoTaskMem(pVar);
+        }
+    }
+
     private static AxialResult Fail(string kind, int pos, string token, string msg, string hint)
         => new() { Ok = false, ErrorKind = kind, ErrorPos = pos, ErrorToken = token, ErrorMessage = msg, ErrorHint = hint };
 
     private static LinearSystemResult LinearFail(string kind, int pos, string token, string msg, string hint)
         => new() { Ok = false, ErrorKind = kind, ErrorPos = pos, ErrorToken = token, ErrorMessage = msg, ErrorHint = hint };
+
+    private static PolynomialResult PolyFail(string kind, string msg, string hint)
+        => new() { Ok = false, ErrorKind = kind, ErrorMessage = msg, ErrorHint = hint };
 
     private static string BuildOptions(AxialAngleMode angle, IReadOnlyDictionary<string, double>? variables)
     {
@@ -295,6 +406,111 @@ public static class AxialNative
         catch (JsonException)
         {
             return LinearFail("Internal", -1, "", "Kern-Antwort nicht lesbar: " + json, "");
+        }
+    }
+
+    private static PolynomialResult ParsePolyRoots(string json)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            JsonElement root = doc.RootElement;
+            bool ok = root.TryGetProperty("ok", out JsonElement okEl) && okEl.GetBoolean();
+
+            var result = new PolynomialResult { Ok = ok };
+
+            if (ok && root.TryGetProperty("roots", out JsonElement rootsEl) && rootsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var r in rootsEl.EnumerateArray())
+                {
+                    result.Roots.Add(new PolynomialRoot
+                    {
+                        Exact = r.TryGetProperty("exact", out JsonElement ex) ? ex.GetString() ?? "" : "",
+                        ApproxReal = r.TryGetProperty("approxReal", out JsonElement ar) ? ar.GetDouble() : 0.0,
+                        ApproxImag = r.TryGetProperty("approxImag", out JsonElement ai) ? ai.GetDouble() : 0.0,
+                        IsExactRational = r.TryGetProperty("isExactRational", out JsonElement ier) && ier.GetBoolean(),
+                        Multiplicity = r.TryGetProperty("multiplicity", out JsonElement mult) ? mult.GetInt32() : 1
+                    });
+                }
+            }
+
+            if (!ok)
+            {
+                if (root.TryGetProperty("error", out JsonElement err))
+                {
+                    result.ErrorKind = err.TryGetProperty("kind", out JsonElement k) ? k.GetString() : "Unknown";
+                    result.ErrorMessage = err.TryGetProperty("message", out JsonElement m) ? m.GetString() : "";
+                    result.ErrorHint = err.TryGetProperty("hint", out JsonElement h) ? h.GetString() : "";
+                }
+            }
+
+            return result;
+        }
+        catch (JsonException)
+        {
+            return PolyFail("Internal", "Kern-Antwort nicht lesbar: " + json, "");
+        }
+    }
+
+    private static PolynomialResult ParsePolyExpr(string json)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            JsonElement root = doc.RootElement;
+            bool ok = root.TryGetProperty("ok", out JsonElement okEl) && okEl.GetBoolean();
+
+            var result = new PolynomialResult { Ok = ok, Expr = root.TryGetProperty("expr", out JsonElement ex) ? ex.GetString() : "" };
+
+            if (!ok && root.TryGetProperty("error", out JsonElement err))
+            {
+                result.ErrorKind = err.TryGetProperty("kind", out JsonElement k) ? k.GetString() : "Unknown";
+                result.ErrorMessage = err.TryGetProperty("message", out JsonElement m) ? m.GetString() : "";
+                result.ErrorHint = err.TryGetProperty("hint", out JsonElement h) ? h.GetString() : "";
+            }
+
+            return result;
+        }
+        catch (JsonException)
+        {
+            return PolyFail("Internal", "Kern-Antwort nicht lesbar: " + json, "");
+        }
+    }
+
+    private static PolynomialResult ParsePolyFactors(string json)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            JsonElement root = doc.RootElement;
+            bool ok = root.TryGetProperty("ok", out JsonElement okEl) && okEl.GetBoolean();
+
+            var result = new PolynomialResult { Ok = ok };
+
+            if (ok && root.TryGetProperty("factors", out JsonElement factorsEl) && factorsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var f in factorsEl.EnumerateArray())
+                {
+                    result.Factors.Add(new PolynomialFactor
+                    {
+                        Expr = f.TryGetProperty("expr", out JsonElement ex) ? ex.GetString() ?? "" : "",
+                        Multiplicity = f.TryGetProperty("multiplicity", out JsonElement mult) ? mult.GetInt32() : 1
+                    });
+                }
+            }
+
+            if (!ok && root.TryGetProperty("error", out JsonElement err))
+            {
+                result.ErrorKind = err.TryGetProperty("kind", out JsonElement k) ? k.GetString() : "Unknown";
+                result.ErrorMessage = err.TryGetProperty("message", out JsonElement m) ? m.GetString() : "";
+                result.ErrorHint = err.TryGetProperty("hint", out JsonElement h) ? h.GetString() : "";
+            }
+
+            return result;
+        }
+        catch (JsonException)
+        {
+            return PolyFail("Internal", "Kern-Antwort nicht lesbar: " + json, "");
         }
     }
 }
